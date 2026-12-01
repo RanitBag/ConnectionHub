@@ -98,7 +98,7 @@ jobs:
           retention-days: 7
 
   build:
-    name: Build ${{ matrix.image || 'images' }}
+    name: Build image
     needs: test
     if: >-
       ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
