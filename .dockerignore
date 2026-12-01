@@ -1,0 +1,12 @@
+**/target
+**/.mvn
+**/mvnw
+**/mvnw.cmd
+**/.idea
+**/*.iml
+**/.DS_Store
+.git
+.env
+deploy
+docker-compose.yml
+DEPLOYMENT.md

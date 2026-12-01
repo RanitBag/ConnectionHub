@@ -1,0 +1,212 @@
+# ConnectionHub – full stack for a single Docker host (e.g. an AWS EC2 instance).
+#
+#   cp .env.example .env      # fill in secrets + S3 bucket
+#   docker compose up -d --build
+#
+# Only the API gateway is published to the outside world (port ${GATEWAY_PORT:-8080}).
+# See DEPLOYMENT.md for the AWS walkthrough.
+
+name: connectionhub
+
+x-service-defaults: &service-defaults
+  restart: unless-stopped
+  networks: [backend]
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+x-spring-env: &spring-env
+  EUREKA_URL: http://discovery-server:8761/eureka
+  # Register with the container IP instead of the (unresolvable) container hostname
+  EUREKA_INSTANCE_PREFER_IP_ADDRESS: "true"
+  SPRING_KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:9092}
+
+x-postgres-auth: &postgres-auth
+  SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+  SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+
+services:
+
+  # ---------------------------------------------------------------- infrastructure
+
+  postgres:
+    <<: *service-defaults
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./deploy/postgres/init-databases.sql:/docker-entrypoint-initdb.d/init-databases.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    mem_limit: 512m
+
+  kafka:
+    <<: *service-defaults
+    image: apache/kafka:3.9.1
+    environment:
+      # Single-node KRaft cluster (no ZooKeeper)
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: -Xmx512m -Xms512m
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 20s
+    mem_limit: 1g
+
+  neo4j:
+    <<: *service-defaults
+    image: neo4j:5-community
+    environment:
+      NEO4J_AUTH: neo4j/${NEO4J_PASSWORD:?set NEO4J_PASSWORD in .env}
+      NEO4J_server_memory_heap_max__size: 512m
+      NEO4J_server_memory_pagecache_size: 256m
+    volumes:
+      - neo4j-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "cypher-shell -u neo4j -p \"$${NEO4J_AUTH#neo4j/}\" 'RETURN 1' > /dev/null 2>&1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+    mem_limit: 1g
+
+  # ---------------------------------------------------------------- platform
+
+  discovery-server:
+    <<: *service-defaults
+    image: ${IMAGE_REGISTRY:-connectionhub}/discovery-server:${IMAGE_TAG:-latest}
+    build:
+      context: .
+      args: { SERVICE: DiscoverServer }
+    mem_limit: 512m
+
+  api-gateway:
+    <<: *service-defaults
+    image: ${IMAGE_REGISTRY:-connectionhub}/api-gateway:${IMAGE_TAG:-latest}
+    build:
+      context: .
+      args: { SERVICE: APIGateway }
+    environment:
+      <<: *spring-env
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?set JWT_SECRET_KEY in .env}
+      # The dev config logs every request at DEBUG; keep production logs quiet
+      LOGGING_LEVEL_ORG_SPRINGFRAMEWORK_CLOUD_GATEWAY: INFO
+      LOGGING_LEVEL_REACTOR_NETTY_HTTP_CLIENT: INFO
+    ports:
+      - "${GATEWAY_PORT:-8080}:8080"
+    depends_on:
+      - discovery-server
+    mem_limit: 512m
+
+  # ---------------------------------------------------------------- business services
+
+  user-service:
+    <<: *service-defaults
+    image: ${IMAGE_REGISTRY:-connectionhub}/user-service:${IMAGE_TAG:-latest}
+    build:
+      context: .
+      args: { SERVICE: userService }
+    environment:
+      <<: [*spring-env, *postgres-auth]
+      SPRING_DATASOURCE_URL: jdbc:postgresql://${POSTGRES_HOST:-postgres}:5432/userDB
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?set JWT_SECRET_KEY in .env}
+    depends_on:
+      postgres: { condition: service_healthy }
+      kafka: { condition: service_healthy }
+      discovery-server: { condition: service_started }
+    mem_limit: 640m
+
+  posts-service:
+    <<: *service-defaults
+    image: ${IMAGE_REGISTRY:-connectionhub}/posts-service:${IMAGE_TAG:-latest}
+    build:
+      context: .
+      args: { SERVICE: postsService }
+    environment:
+      <<: [*spring-env, *postgres-auth]
+      SPRING_DATASOURCE_URL: jdbc:postgresql://${POSTGRES_HOST:-postgres}:5432/postsDB
+    depends_on:
+      postgres: { condition: service_healthy }
+      kafka: { condition: service_healthy }
+      discovery-server: { condition: service_started }
+    mem_limit: 640m
+
+  connections-service:
+    <<: *service-defaults
+    image: ${IMAGE_REGISTRY:-connectionhub}/connections-service:${IMAGE_TAG:-latest}
+    build:
+      context: .
+      args: { SERVICE: ConnectionsService }
+    environment:
+      <<: *spring-env
+      SPRING_NEO4J_URI: bolt://neo4j:7687
+      NEO4J_PASSWORD: ${NEO4J_PASSWORD:?set NEO4J_PASSWORD in .env}
+    depends_on:
+      neo4j: { condition: service_healthy }
+      kafka: { condition: service_healthy }
+      discovery-server: { condition: service_started }
+    mem_limit: 640m
+
+  notification-service:
+    <<: *service-defaults
+    image: ${IMAGE_REGISTRY:-connectionhub}/notification-service:${IMAGE_TAG:-latest}
+    build:
+      context: .
+      args: { SERVICE: notification-service }
+    environment:
+      <<: [*spring-env, *postgres-auth]
+      SPRING_DATASOURCE_URL: jdbc:postgresql://${POSTGRES_HOST:-postgres}:5432/notificationDB
+    depends_on:
+      postgres: { condition: service_healthy }
+      kafka: { condition: service_healthy }
+      discovery-server: { condition: service_started }
+    mem_limit: 640m
+
+  uploader-service:
+    <<: *service-defaults
+    image: ${IMAGE_REGISTRY:-connectionhub}/uploader-service:${IMAGE_TAG:-latest}
+    build:
+      context: .
+      args: { SERVICE: uploader-service }
+    environment:
+      <<: *spring-env
+      UPLOADER_PROVIDER: s3
+      AWS_REGION: ${AWS_REGION:-ap-south-1}
+      AWS_S3_BUCKET_NAME: ${AWS_S3_BUCKET_NAME:?set AWS_S3_BUCKET_NAME in .env}
+      # Empty = use the EC2 instance IAM role via the default credentials chain
+      AWS_S3_ACCESS_KEY: ${AWS_S3_ACCESS_KEY:-}
+      AWS_S3_SECRET_KEY: ${AWS_S3_SECRET_KEY:-}
+    depends_on:
+      - discovery-server
+    mem_limit: 640m
+
+networks:
+  backend:
+
+volumes:
+  postgres-data:
+  kafka-data:
+  neo4j-data:
