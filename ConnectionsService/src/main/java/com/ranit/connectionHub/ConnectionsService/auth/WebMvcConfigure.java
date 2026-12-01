@@ -13,7 +13,9 @@ public class WebMvcConfigure implements WebMvcConfigurer {
 
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
-        registry.addInterceptor(requestInterceptor);
+        // The OpenAPI spec is fetched without a JWT (no X-User-Id header), so skip the user-id interceptor for it
+        registry.addInterceptor(requestInterceptor)
+                .excludePathPatterns("/v3/api-docs", "/v3/api-docs/**");
         WebMvcConfigurer.super.addInterceptors(registry);
     }
 }

@@ -138,7 +138,29 @@ curl -i -H "Authorization: Bearer $TOKEN" \
   http://<public-ip>:8080/api/v1/posts/core
 ```
 
-The last response contains the S3 URL of the uploaded image.
+The last response contains the S3 URL of the uploaded image (`imageUrl`).
+
+The same flow is easier to show in the browser. See *API documentation (Swagger UI)* below.
+
+## API documentation (Swagger UI)
+
+The gateway serves one Swagger UI for the whole system:
+
+**`http://<public-ip>:8080/swagger-ui.html`**
+
+Use the **Select a definition** dropdown (top right) to switch between **User**, **Posts** and **Connections**. Every request made with "Try it out" goes through the API gateway, exactly as a real client's would.
+
+### Demo walkthrough
+
+1. **User Service → `POST /auth/signup`**: click *Execute*. The example body is pre-filled. Returns `201` with the new user. Behind the scenes, a Kafka event adds the user to the Neo4j graph.
+2. **`POST /auth/login`**: *Execute*. Copy the token from the response body, without the quotes.
+3. Click **Authorize** (top right), paste the token and click *Authorize*. The token is kept when you switch services or reload the page.
+4. **Connections Service → `GET /core/{userId}/first-degree`**: this returns `401` without the token and `200` with it, which shows the gateway's JWT filter at work.
+5. Sign up a second user, then send a connection request (`POST /core/request/{userId}`), log in as the other user and accept it.
+6. **Posts Service → `POST /core`**: put `{"content": "..."}` in `post`, choose an image in `file` and *Execute*. The image goes through the uploader service to **S3**, and the response includes its `imageUrl`.
+7. **`POST /likes/{postId}`**: like the post. Kafka carries the event to the notification service.
+
+Only the OpenAPI specs (`/api/v1/*/v3/api-docs`) are public. Every other Posts and Connections endpoint still requires the JWT.
 
 ## 7. Production hardening (recommended)
 
