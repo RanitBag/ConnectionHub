@@ -6,11 +6,24 @@ server.port: 9050
 eureka.client.service-url.defaultZone: http://localhost:8761/eureka
 
 cloudinary:
-  cloud-name: ${CLOUDINARY_CLOUD_NAME}
-  api-key: ${CLOUDINARY_API_KEY}
-  api-secret: ${CLOUDINARY_API_SECRET}
+  cloud-name: ${CLOUDINARY_CLOUD_NAME:}
+  api-key: ${CLOUDINARY_API_KEY:}
+  api-secret: ${CLOUDINARY_API_SECRET:}
 
 gcloud:
   storage-bucket-name: ${GCLOUD_STORAGE_BUCKET_NAME:p2-cs-linkedin}
   # Full service-account JSON key, passed as a single env var
-  storage-access-key: ${GCLOUD_STORAGE_ACCESS_KEY}
+  storage-access-key: ${GCLOUD_STORAGE_ACCESS_KEY:}
+
+# Which storage backend to use: s3 (default) | gcs | cloudinary
+uploader:
+  provider: ${UPLOADER_PROVIDER:s3}
+
+aws:
+  region: ${AWS_REGION:ap-south-1}
+  # Optional: if omitted, the default AWS credentials chain is used
+  # (AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY env vars, ~/.aws/credentials, IAM role, ...)
+  access-key: ${AWS_S3_ACCESS_KEY:}
+  secret-key: ${AWS_S3_SECRET_KEY:}
+  s3:
+    bucket-name: ${AWS_S3_BUCKET_NAME}

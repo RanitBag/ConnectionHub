@@ -5,6 +5,7 @@ import com.google.auth.oauth2.ServiceAccountCredentials;
 import com.google.cloud.storage.Storage;
 import com.google.cloud.storage.StorageOptions;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -15,16 +16,17 @@ import java.util.Map;
 @Configuration
 public class UploaderConfig {
 
-    @Value("${cloudinary.cloud-name}")
+    @Value("${cloudinary.cloud-name:}")
     private String cloudName;
 
-    @Value("${cloudinary.api-key}")
+    @Value("${cloudinary.api-key:}")
     private String apiKey;
 
-    @Value("${cloudinary.api-secret}")
+    @Value("${cloudinary.api-secret:}")
     private String apiSecret;
 
     @Bean
+    @ConditionalOnProperty(name = "uploader.provider", havingValue = "cloudinary")
     public Cloudinary cloudinary() {
         Map<String, String> config = Map.of(
                 "cloud_name", cloudName,
@@ -34,10 +36,11 @@ public class UploaderConfig {
         return new Cloudinary(config);
     }
 
-    @Value("${gcloud.storage-access-key}")
+    @Value("${gcloud.storage-access-key:}")
     private String gcloudAccessKey;
 
     @Bean
+    @ConditionalOnProperty(name = "uploader.provider", havingValue = "gcs")
     public Storage storage() throws IOException {
         return StorageOptions.newBuilder()
                 .setCredentials(ServiceAccountCredentials.fromStream(
