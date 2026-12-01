@@ -8,5 +8,6 @@
 .git
 .env
 deploy
+.github
 docker-compose.yml
 DEPLOYMENT.md

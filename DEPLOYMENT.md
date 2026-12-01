@@ -1,6 +1,6 @@
 # Deploying ConnectionHub on AWS (EC2 + Docker Compose)
 
-The whole stack runs on one EC2 instance with `docker compose`:
+The whole stack runs on one EC2 instance with `docker compose`. Once set up, every push to `main` deploys automatically (step 8).
 
 | Container | Purpose | Exposed |
 |---|---|---|
@@ -147,35 +147,120 @@ The last response contains the S3 URL of the uploaded image.
 * **Backups:** the data lives in the Docker volumes `connectionhub_postgres-data`, `connectionhub_neo4j-data` and `connectionhub_kafka-data`. Snapshot the EBS volume, or use RDS.
 * **Restart on reboot:** every container has `restart: unless-stopped`, and the Docker service is enabled, so the stack comes back after a reboot.
 
-## Updating
+## 8. CI/CD with GitHub Actions
+
+`.github/workflows/ci-cd.yml` automates everything after the one-time setup below.
+
+| Trigger | What runs |
+|---|---|
+| Any push, or a PR to `main` | **test**: builds and tests all 7 services (with a Postgres service container) |
+| Push to `main` | **test**, then **build**: one Docker image per service, pushed to ECR as `connectionhub/<service>:<commit-sha>` and `:latest` |
+| | then **deploy**: AWS Systems Manager runs [`deploy/deploy.sh`](deploy/deploy.sh) on the instance. It checks out that commit, pulls those exact images, restarts the stack and waits until all 6 services are UP in Eureka. If they aren't, the job fails and prints the logs. |
+| *Actions → CI/CD → Run workflow* with `deploy_sha` | **Rollback**: deploys the images of an earlier commit, with no rebuild |
+
+GitHub logs in to AWS through **OIDC**, so no AWS keys are stored in GitHub. The deploy goes through **SSM**, so port 22 never has to be open to GitHub.
+Until `AWS_ROLE_ARN` is set, only the test job runs; build and deploy show as *skipped*.
+
+### 8.1 Allow GitHub to assume an AWS role
+
+1. IAM → **Identity providers** → *Add provider* → OpenID Connect
+   * Provider URL: `https://token.actions.githubusercontent.com`
+   * Audience: `sts.amazonaws.com`
+2. IAM → Roles → **Create role** → *Web identity* → that provider, audience `sts.amazonaws.com`. Name it e.g. `connectionhub-github-deploy`.
+   Then edit its **trust policy** so only this repo's `main` branch and `production` environment can use it:
+
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [{
+       "Effect": "Allow",
+       "Principal": { "Federated": "arn:aws:iam::<ACCOUNT_ID>:oidc-provider/token.actions.githubusercontent.com" },
+       "Action": "sts:AssumeRoleWithWebIdentity",
+       "Condition": {
+         "StringEquals": {
+           "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+           "token.actions.githubusercontent.com:sub": [
+             "repo:RanitBag/ConnectionHub:ref:refs/heads/main",
+             "repo:RanitBag/ConnectionHub:environment:production"
+           ]
+         }
+       }
+     }]
+   }
+   ```
+
+3. Give the role this **inline permissions policy**. Replace `<REGION>`, `<ACCOUNT_ID>` and `<INSTANCE_ID>`.
+
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [
+       { "Sid": "EcrLogin", "Effect": "Allow", "Action": "ecr:GetAuthorizationToken", "Resource": "*" },
+       {
+         "Sid": "EcrPush",
+         "Effect": "Allow",
+         "Action": [
+           "ecr:DescribeRepositories", "ecr:CreateRepository", "ecr:PutLifecyclePolicy",
+           "ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:GetDownloadUrlForLayer",
+           "ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload", "ecr:PutImage"
+         ],
+         "Resource": "arn:aws:ecr:<REGION>:<ACCOUNT_ID>:repository/connectionhub/*"
+       },
+       {
+         "Sid": "DeployViaSsm",
+         "Effect": "Allow",
+         "Action": "ssm:SendCommand",
+         "Resource": [
+           "arn:aws:ec2:<REGION>:<ACCOUNT_ID>:instance/<INSTANCE_ID>",
+           "arn:aws:ssm:<REGION>::document/AWS-RunShellScript"
+         ]
+       },
+       { "Sid": "ReadDeployResult", "Effect": "Allow", "Action": "ssm:GetCommandInvocation", "Resource": "*" }
+     ]
+   }
+   ```
+
+### 8.2 Let the instance receive deploys
+
+Attach these AWS-managed policies to the **instance role** from step 2:
+
+* `AmazonSSMManagedInstanceCore`: lets Systems Manager run the deploy command. The SSM agent is pre-installed on Amazon Linux 2023.
+* `AmazonEC2ContainerRegistryReadOnly`: lets the instance pull images from ECR.
+
+Then check that the instance shows up under **Systems Manager → Fleet Manager** as *Online*. This can take a few minutes after you attach the policy.
+
+On the instance, keep the checkout and `.env` from step 5. The pipeline checks out each deployed commit there and passes `IMAGE_REGISTRY` and `IMAGE_TAG` itself, so you don't need to set them in `.env`.
+
+### 8.3 Configure the GitHub repository
+
+1. **Settings → Environments → New environment** `production`. Optionally add *Required reviewers* so each deploy waits for approval.
+2. **Settings → Secrets and variables → Actions → Variables** (repository variables; nothing here is secret):
+
+   | Variable | Example | Required |
+   |---|---|---|
+   | `AWS_ROLE_ARN` | `arn:aws:iam::123456789012:role/connectionhub-github-deploy` | yes |
+   | `AWS_REGION` | `ap-south-1` | yes |
+   | `EC2_INSTANCE_ID` | `i-0abc123def4567890` | yes |
+   | `APP_DIR` | `/home/ec2-user/ConnectionHub` (default) | no |
+   | `DEPLOY_USER` | `ec2-user` (default) | no |
+
+Push to `main` (or merge a PR) and watch the run under **Actions**.
+
+### Rolling back
+
+Go to **Actions → CI/CD → Run workflow** on `main`, and set `deploy_sha` to the commit you want back. ECR keeps the last 30 images per service.
+
+## Updating by hand
+
+Without the pipeline, pull the code on the server and rebuild there:
 
 ```bash
 git pull
 docker compose up -d --build
 ```
 
-### Optional: build once, pull on the server (ECR)
-
-To avoid building on the instance, push images to ECR from your machine or from CI. First create one ECR repository per service: `discovery-server`, `api-gateway`, `user-service`, `posts-service`, `connections-service`, `notification-service`, `uploader-service`, each under a `connectionhub/` prefix.
+Or deploy images that are already in ECR:
 
 ```bash
-aws ecr get-login-password --region ap-south-1 | docker login --username AWS --password-stdin <account>.dkr.ecr.ap-south-1.amazonaws.com
-```
-
-```bash
-IMAGE_REGISTRY=<account>.dkr.ecr.ap-south-1.amazonaws.com/connectionhub docker compose build
-```
-
-```bash
-IMAGE_REGISTRY=<account>.dkr.ecr.ap-south-1.amazonaws.com/connectionhub docker compose push
-```
-
-On the server, set `IMAGE_REGISTRY` in `.env`, give the instance role the `AmazonEC2ContainerRegistryReadOnly` policy, log in to ECR with the same command as above, then run:
-
-```bash
-docker compose pull
-```
-
-```bash
-docker compose up -d --no-build
+IMAGE_REGISTRY=<account>.dkr.ecr.<region>.amazonaws.com/connectionhub IMAGE_TAG=<sha> AWS_REGION=<region> bash deploy/deploy.sh
 ```

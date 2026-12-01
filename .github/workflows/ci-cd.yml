@@ -1,0 +1,246 @@
+# CI/CD for ConnectionHub
+#
+#   every push / PR      -> test   : build + test all 7 services
+#   push to main         -> build  : build Docker images, push to Amazon ECR (tag = commit SHA + latest)
+#                        -> deploy : roll the EC2 host to the new images via AWS Systems Manager
+#   manual run + SHA     -> deploy only (rollback to an earlier commit's images)
+#
+# One-time AWS / GitHub setup is described in DEPLOYMENT.md ("CI/CD").
+# Until the AWS_ROLE_ARN variable is set, the build and deploy jobs are skipped.
+
+name: CI/CD
+
+on:
+  push:
+    branches: ["**"]
+    paths-ignore: ["**.md", ".idea/**"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      deploy_sha:
+        description: "Roll back: deploy the images of this earlier commit SHA (skips test + build). Leave empty for a normal run."
+        required: false
+        default: ""
+
+concurrency:
+  group: ci-cd-${{ github.ref }}
+  # Never cancel a run on main mid-deploy; cancel superseded runs on other branches
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION || 'ap-south-1' }}
+  ECR_NAMESPACE: connectionhub
+
+jobs:
+  test:
+    name: Test ${{ matrix.service }}
+    if: ${{ !inputs.deploy_sha }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        service:
+          - DiscoverServer
+          - APIGateway
+          - userService
+          - postsService
+          - ConnectionsService
+          - notification-service
+          - uploader-service
+    services:
+      # The context-load tests of the JPA services need a real database
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U test"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      SPRING_DATASOURCE_USERNAME: test
+      SPRING_DATASOURCE_PASSWORD: test
+      JWT_SECRET_KEY: ci-only-test-secret-key-that-is-at-least-32-chars
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+          cache-dependency-path: ${{ matrix.service }}/pom.xml
+
+      - name: Create databases
+        env:
+          PGPASSWORD: test
+        run: psql -h localhost -U test -d postgres -v ON_ERROR_STOP=1 -f deploy/postgres/init-databases.sql
+
+      - name: Build and test
+        working-directory: ${{ matrix.service }}
+        # jib is bound to the package phase in the poms; skip it so CI never pushes to Docker Hub
+        run: ./mvnw -B -ntp verify -Djib.skip=true
+
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports-${{ matrix.service }}
+          path: ${{ matrix.service }}/target/surefire-reports/
+          retention-days: 7
+
+  build:
+    name: Image ${{ matrix.image }}
+    needs: test
+    if: >-
+      ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+          && !inputs.deploy_sha && vars.AWS_ROLE_ARN != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write   # OIDC login to AWS, no stored access keys
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { service: DiscoverServer,       image: discovery-server }
+          - { service: APIGateway,           image: api-gateway }
+          - { service: userService,          image: user-service }
+          - { service: postsService,         image: posts-service }
+          - { service: ConnectionsService,   image: connections-service }
+          - { service: notification-service, image: notification-service }
+          - { service: uploader-service,     image: uploader-service }
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Ensure ECR repository exists
+        env:
+          REPO: ${{ env.ECR_NAMESPACE }}/${{ matrix.image }}
+        run: |
+          if ! aws ecr describe-repositories --repository-names "$REPO" > /dev/null 2>&1; then
+            aws ecr create-repository --repository-name "$REPO" \
+              --image-scanning-configuration scanOnPush=true > /dev/null
+            # Keep the 30 most recent images (rollback targets), expire older ones
+            aws ecr put-lifecycle-policy --repository-name "$REPO" --lifecycle-policy-text '{
+              "rules": [{
+                "rulePriority": 1,
+                "description": "Keep last 30 images",
+                "selection": {"tagStatus": "any", "countType": "imageCountMoreThan", "countNumber": 30},
+                "action": {"type": "expire"}
+              }]
+            }' > /dev/null
+            echo "Created ECR repository $REPO"
+          fi
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          build-args: SERVICE=${{ matrix.service }}
+          push: true
+          tags: |
+            ${{ steps.ecr.outputs.registry }}/${{ env.ECR_NAMESPACE }}/${{ matrix.image }}:${{ github.sha }}
+            ${{ steps.ecr.outputs.registry }}/${{ env.ECR_NAMESPACE }}/${{ matrix.image }}:latest
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+
+  deploy:
+    name: Deploy to EC2
+    needs: build
+    if: >-
+      ${{ always() && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+          && vars.AWS_ROLE_ARN != ''
+          && (needs.build.result == 'success' || (needs.build.result == 'skipped' && inputs.deploy_sha)) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: production
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      DEPLOY_SHA: ${{ inputs.deploy_sha || github.sha }}
+      INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+      APP_DIR: ${{ vars.APP_DIR || '/home/ec2-user/ConnectionHub' }}
+      DEPLOY_USER: ${{ vars.DEPLOY_USER || 'ec2-user' }}
+    steps:
+      - name: Check configuration
+        run: |
+          if [[ -z "$INSTANCE_ID" ]]; then
+            echo "::error::Repository variable EC2_INSTANCE_ID is not set (see DEPLOYMENT.md)"
+            exit 1
+          fi
+          if [[ ! "$DEPLOY_SHA" =~ ^[0-9a-f]{7,40}$ ]]; then
+            echo "::error::deploy_sha must be a commit SHA, got '$DEPLOY_SHA'"
+            exit 1
+          fi
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Roll out ${{ env.DEPLOY_SHA }} via Systems Manager
+        env:
+          IMAGE_REGISTRY: ${{ steps.ecr.outputs.registry }}/${{ env.ECR_NAMESPACE }}
+        run: |
+          # Commands executed on the instance (as root by SSM, dropping to the app user).
+          # Checking out the same commit keeps docker-compose.yml in step with the images.
+          script=$(cat <<EOF
+          set -eu
+          cd '$APP_DIR'
+          runuser -u '$DEPLOY_USER' -- git fetch --quiet origin
+          runuser -u '$DEPLOY_USER' -- git checkout --quiet --force '$DEPLOY_SHA'
+          runuser -u '$DEPLOY_USER' -- env IMAGE_REGISTRY='$IMAGE_REGISTRY' IMAGE_TAG='$DEPLOY_SHA' AWS_REGION='$AWS_REGION' bash deploy/deploy.sh
+          EOF
+          )
+          params=$(jq -n --arg s "$script" '{commands: ($s | split("\n")), executionTimeout: ["1200"]}')
+
+          command_id=$(aws ssm send-command \
+            --instance-ids "$INSTANCE_ID" \
+            --document-name AWS-RunShellScript \
+            --comment "ConnectionHub deploy ${DEPLOY_SHA:0:12}" \
+            --parameters "$params" \
+            --query Command.CommandId --output text)
+          echo "SSM command: $command_id"
+
+          status=Pending
+          for _ in $(seq 1 120); do
+            sleep 10
+            status=$(aws ssm get-command-invocation --command-id "$command_id" --instance-id "$INSTANCE_ID" \
+                       --query Status --output text 2>/dev/null || echo Pending)
+            case "$status" in Pending|InProgress|Delayed) continue ;; *) break ;; esac
+          done
+
+          echo "::group::Instance output"
+          aws ssm get-command-invocation --command-id "$command_id" --instance-id "$INSTANCE_ID" \
+            --query '[StandardOutputContent, StandardErrorContent]' --output text || true
+          echo "::endgroup::"
+
+          if [[ "$status" != "Success" ]]; then
+            echo "::error::Deployment finished with status: $status"
+            exit 1
+          fi
+          echo "### Deployed \`$DEPLOY_SHA\`" >> "$GITHUB_STEP_SUMMARY"
