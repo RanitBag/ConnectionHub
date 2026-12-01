@@ -1,1 +1,4 @@
 .DS_Store
+
+# Local secrets for docker compose
+.env

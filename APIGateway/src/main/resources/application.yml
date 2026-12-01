@@ -1,5 +1,5 @@
 server.port: 8080
-eureka.client.service-url.defaultZone: http://localhost:8761/eureka
+eureka.client.service-url.defaultZone: ${EUREKA_URL:http://localhost:8761/eureka}
 jwt.secretKey: ${JWT_SECRET_KEY}
 
 logging:
@@ -12,6 +12,22 @@ spring:
   cloud:
     gateway:
       routes:
+        # OpenAPI specs for the Swagger UI. Listed first so they match before the
+        # JWT-protected service routes below; the specs themselves are public.
+        - id: posts-service-api-docs
+          uri: lb://POSTS-SERVICE
+          predicates:
+            - Path=/api/v1/posts/v3/api-docs
+          filters:
+            - StripPrefix=2
+
+        - id: connections-service-api-docs
+          uri: lb://CONNECTIONS-SERVICE
+          predicates:
+            - Path=/api/v1/connections/v3/api-docs
+          filters:
+            - StripPrefix=2
+
         - id: user-service
           uri: lb://USER-SERVICE
           predicates:
@@ -34,3 +50,23 @@ spring:
           filters:
             - StripPrefix=2
             - name: AuthenticationFilter
+
+# Swagger UI for the whole system: http://<gateway>/swagger-ui.html
+# Each service publishes its own spec; the UI loads them through the routes above.
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+    urls:
+      - name: User Service
+        url: /api/v1/users/v3/api-docs
+      - name: Posts Service
+        url: /api/v1/posts/v3/api-docs
+      - name: Connections Service
+        url: /api/v1/connections/v3/api-docs
+    urls-primary-name: User Service
+    # Keep the JWT entered in "Authorize" across page reloads and service switches
+    persist-authorization: true
+    display-request-duration: true
+    try-it-out-enabled: true
+    operations-sorter: method
+    tags-sorter: alpha
