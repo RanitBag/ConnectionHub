@@ -84,8 +84,10 @@ jobs:
 
       - name: Build and test
         working-directory: ${{ matrix.service }}
-        # jib is bound to the package phase in the poms; skip it so CI never pushes to Docker Hub
-        run: ./mvnw -B -ntp verify -Djib.skip=true
+        # Uses the runner's pre-installed Maven rather than ./mvnw, which downloads Maven
+        # on every job and occasionally fails. jib is bound to the package phase in the
+        # poms; skip it so CI never pushes to Docker Hub.
+        run: mvn -B -ntp verify -Djib.skip=true
 
       - name: Upload test reports
         if: failure()
@@ -96,7 +98,7 @@ jobs:
           retention-days: 7
 
   build:
-    name: Image ${{ matrix.image }}
+    name: Build ${{ matrix.image || 'images' }}
     needs: test
     if: >-
       ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
