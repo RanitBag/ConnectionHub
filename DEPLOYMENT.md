@@ -161,8 +161,11 @@ Use the **Select a definition** dropdown (top right) to switch between **User**,
    **`GET /core/me`** now returns your own profile, read from the JWT.
 4. **Connections Service → `GET /core/{userId}/first-degree`**: this returns `401` without the token and `200` with it, which shows the gateway's JWT filter at work.
 5. Sign up a second user and find them with **User Service → `GET /core/search?name=...`**. It's paginated and returns public profiles only (no emails). Send them a connection request (`POST /core/request/{userId}`), then log in as the other user and accept it.
-6. **Posts Service → `POST /core`**: put `{"content": "..."}` in `post`, choose an image in `file` and *Execute*. The image goes through the uploader service to **S3**, and the response includes its `imageUrl`.
-7. **`POST /likes/{postId}`**: like the post. Kafka carries the event to the notification service.
+6. **Posts Service → `POST /core`**: put `{"content": "..."}` in `post` (up to 3000 characters). Optionally choose an image in `file` (JPEG, PNG, GIF or WebP, max 5 MB); text-only posts work too. *Execute*. The image goes through the uploader service to **S3**, the response includes its `imageUrl`, and your connections get a notification through Kafka.
+   A non-image file, even one renamed to `.png`, is rejected with `400`, because the service checks the file's actual bytes.
+7. **`POST /likes/{postId}`**: like the post. Kafka carries the event to the notification service, which notifies the post's author.
+8. **`GET /core/feed`**: your home feed, with your connections' posts and your own, newest first and paginated. Each post shows `likeCount` and `likedByMe`. The posts service gets your connections from the connections service (Neo4j), then loads all their posts in one query.
+9. **`DELETE /core/{postId}`**: deleting your own post returns `204`; anyone else's returns `403 Forbidden`. The gateway checks *who you are* (authentication); the service checks *what you may do* (authorization).
 
 Public endpoints: signup, login and the OpenAPI specs (`/api/v1/*/v3/api-docs`). Everything else requires the JWT. That includes the User Service profile endpoints under `/api/v1/users/core/**`, where the gateway also strips any client-supplied `X-User-Id` header.
 

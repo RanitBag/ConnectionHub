@@ -64,6 +64,10 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      # Same partition count the producers declare (NewTopic beans). Otherwise a consumer that starts
+      # first auto-creates a topic with 1 partition, the producer grows it to 3, and events sent to the
+      # new partitions before the consumer notices them are skipped.
+      KAFKA_NUM_PARTITIONS: 3
       KAFKA_LOG_DIRS: /var/lib/kafka/data
       KAFKA_HEAP_OPTS: -Xmx512m -Xms512m
     volumes:

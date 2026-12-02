@@ -8,6 +8,8 @@ import org.hibernate.annotations.CreationTimestamp;
 import java.time.LocalDateTime;
 
 @Entity
+// Feed and profile pages read a user's posts newest-first
+@Table(indexes = @Index(name = "idx_post_user_created", columnList = "userId, createdAt"))
 @Getter
 @Setter
 public class Post {
@@ -16,7 +18,8 @@ public class Post {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(nullable = false)
+    // LinkedIn allows posts up to 3000 characters (the default VARCHAR(255) rejected longer posts)
+    @Column(nullable = false, length = 3000)
     private String content;
 
     private String imageUrl;

@@ -3,6 +3,11 @@ spring.application.name: uploader-service
 server.servlet.context-path: /uploads
 server.port: 9050
 
+# Spring's default 1 MB limit is too small for photos; posts-service allows images up to 5 MB
+spring.servlet.multipart:
+  max-file-size: 5MB
+  max-request-size: 6MB
+
 eureka.client.service-url.defaultZone: ${EUREKA_URL:http://localhost:8761/eureka}
 
 cloudinary:
