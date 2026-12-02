@@ -1,6 +1,7 @@
 package com.ranit.connectionHub.userService.controller;
 
 import io.swagger.v3.oas.annotations.Operation;
+import jakarta.validation.Valid;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import com.ranit.connectionHub.userService.dto.LoginRequestDto;
 import com.ranit.connectionHub.userService.dto.SignupRequestDto;
@@ -25,7 +26,7 @@ public class UserController {
     @Operation(summary = "Register a new user",
             description = "Creates the user and publishes a user-created event to Kafka, which adds the user to the connections graph.")
     @PostMapping("/signup")
-    public ResponseEntity<UserDto> signUp(@RequestBody SignupRequestDto signupRequestDto) {
+    public ResponseEntity<UserDto> signUp(@Valid @RequestBody SignupRequestDto signupRequestDto) {
         UserDto userDto = authService.signUp(signupRequestDto);
         return new ResponseEntity<>(userDto, HttpStatus.CREATED);
     }
@@ -33,7 +34,7 @@ public class UserController {
     @Operation(summary = "Log in and get a JWT",
             description = "Returns the raw JWT. Click Authorize and paste it to call the Posts and Connections APIs.")
     @PostMapping("/login")
-    public ResponseEntity<String> login(@RequestBody LoginRequestDto loginRequestDto) {
+    public ResponseEntity<String> login(@Valid @RequestBody LoginRequestDto loginRequestDto) {
         String token = authService.login(loginRequestDto);
         return ResponseEntity.ok(token);
     }

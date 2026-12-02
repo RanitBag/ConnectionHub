@@ -28,12 +28,24 @@ spring:
           filters:
             - StripPrefix=2
 
+        # Profile and search endpoints need a JWT; listed before the public user-service
+        # route below (signup, login and the API spec), which would otherwise match first
+        - id: user-service-protected
+          uri: lb://USER-SERVICE
+          predicates:
+            - Path=/api/v1/users/core/**
+          filters:
+            - StripPrefix=2
+            - name: AuthenticationFilter
+
         - id: user-service
           uri: lb://USER-SERVICE
           predicates:
             - Path=/api/v1/users/**
           filters:
             - StripPrefix=2
+            # Public route: never let a client supply its own identity header
+            - RemoveRequestHeader=X-User-Id
 
         - id: posts-service
           uri: lb://POSTS-SERVICE
