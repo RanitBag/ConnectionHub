@@ -6,7 +6,8 @@ Expect about **45 minutes** the first time, most of it waiting.
 **What you'll end up with:** your app running on a server in AWS, with Swagger UI at
 `http://<your-ip>:8080/swagger-ui.html`. Every push to `main` redeploys it automatically.
 
-> **Cost:** the server (`t3.large`) costs roughly **$2–3 per day while it is running**, plus a few dollars a month for its disk and IP address. That works out to about $65–80/month if you never stop it. Prices vary by region; see the EC2 pricing page.
+> **Cost:** the server (`m7i-flex.large`, 2 vCPU and 8 GB of memory) costs roughly **$2–3 per day while it is running**, plus a few dollars a month for its disk and IP address. That works out to about $65–80/month if you never stop it. Prices vary by region; see the EC2 pricing page.
+> On an AWS **Free plan** account, this comes out of your credits (shown on Console Home under *Cost and usage*). `m7i-flex.large` is used because the Free plan only allows certain instance types.
 > **Stop the server when you aren't using it** (Part 9). That brings the cost down to a few dollars a month. When you're completely done, delete everything (Part 10).
 
 ---
@@ -19,6 +20,8 @@ Expect about **45 minutes** the first time, most of it waiting.
 4. Verify your phone number.
 5. Choose the **Basic support – Free** plan.
 6. Click **Go to the AWS Management Console** and sign in as **Root user** with your email and password.
+
+> **Brand-new accounts are verified first.** This can take **up to 2 days**, and until it's done CloudShell shows *"Unable to create the environment. Your account verification is in progress"*, and servers can't be launched. You can do Parts 2, 3 and 5.1 in the meantime. AWS emails you when the account is ready; then continue with Part 4.
 
 ## Part 2: Protect the account (5 min, one time)
 
@@ -167,10 +170,11 @@ Then, in GitHub, delete the three `AWS_*` variables so the pipeline stops trying
 | CloudShell says the folder `ConnectionHub` already exists | Run `cd ConnectionHub && git pull && cd ..`, then the setup command again |
 | Setup ERROR about **Block Public Access** | S3 console → **Block Public Access settings for this account** → **Edit** → untick the two "*public bucket policies*" boxes → Save → run setup again |
 | Setup ERROR about **no default VPC** | Search **VPC** → **Your VPCs** → **Actions** → **Create default VPC** → run setup again |
-| Setup ERROR about the instance type / capacity, or *not eligible* | Run `INSTANCE_TYPE=t3.xlarge bash ConnectionHub/deploy/aws/setup.sh`, or try another region. New accounts sometimes need a few hours before larger instances are allowed. |
+| CloudShell: *Unable to create the environment. Your account verification is in progress* | The new account isn't verified yet (up to 2 days). Wait for AWS's email, then in CloudShell click **Actions → Delete** and open CloudShell again |
+| Setup ERROR about the instance type: *not eligible for Free Tier*, *Unsupported* or *InsufficientInstanceCapacity* | On a Free plan account, use another Free-plan size: `INSTANCE_TYPE=c7i-flex.large bash ConnectionHub/deploy/aws/setup.sh` (4 GB, tight on memory). On a paid account, try `t3.large`, or another region. |
 | GitHub run: **Build image** / **Deploy** show *skipped* | The `AWS_ROLE_ARN` variable is missing, or misspelled, or you created a *Secret* instead of a *Variable* |
 | GitHub run: *Not authorized to perform sts:AssumeRoleWithWebIdentity* | The environment must be named exactly `production`, and the run must be on `main` |
 | **Deploy** fails with *InvalidInstanceId* | The server isn't connected to Systems Manager yet. Wait 5 minutes and re-run the failed job |
 | Swagger page doesn't load | Wait 2–3 minutes after a deploy or start. Check you used `http://` and port `8080`. Look at `docker compose ps` (Part 8) |
 | Creating a post returns 500 | Part 8 → `docker compose logs uploader-service`. Usually the bucket name or region in `~/ConnectionHub/.env` |
-| Server slow or services restarting | Not enough memory. Stop the instance → **Actions** → **Instance settings** → **Change instance type** → `t3.xlarge` → Start |
+| Server slow or services restarting | Not enough memory. Stop the instance → **Actions** → **Instance settings** → **Change instance type** → a larger size such as `t3.xlarge` (16 GB; needs a paid account) → Start |

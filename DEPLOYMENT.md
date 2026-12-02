@@ -57,7 +57,7 @@ With the role attached, the uploader picks up credentials automatically. No acce
 ## 3. Launch the EC2 instance
 
 * **AMI:** Amazon Linux 2023
-* **Type:** `t3.xlarge` (16 GB) recommended. The containers' memory limits add up to about 7 GB, so `t3.large` (8 GB) is the bare minimum.
+* **Type:** `t3.xlarge` (16 GB) recommended. The containers' memory limits add up to about 7 GB, so 8 GB (`t3.large`, or `m7i-flex.large` on a Free plan account) is the bare minimum.
 * **Storage:** 30 GB gp3
 * **IAM instance profile:** the role from step 2
 * **Advanced details → Metadata response hop limit:** `2`. Containers need this to reach the instance role through IMDSv2. AL2023 already defaults to 2.
@@ -155,14 +155,16 @@ Use the **Select a definition** dropdown (top right) to switch between **User**,
 ### Demo walkthrough
 
 1. **User Service → `POST /auth/signup`**: click *Execute*. The example body is pre-filled. Returns `201` with the new user. Behind the scenes, a Kafka event adds the user to the Neo4j graph.
+   Try it once with an invalid body, e.g. a blank name or a short password: input validation returns `400` listing every problem.
 2. **`POST /auth/login`**: *Execute*. Copy the token from the response body, without the quotes.
 3. Click **Authorize** (top right), paste the token and click *Authorize*. The token is kept when you switch services or reload the page.
+   **`GET /core/me`** now returns your own profile, read from the JWT.
 4. **Connections Service → `GET /core/{userId}/first-degree`**: this returns `401` without the token and `200` with it, which shows the gateway's JWT filter at work.
-5. Sign up a second user, then send a connection request (`POST /core/request/{userId}`), log in as the other user and accept it.
+5. Sign up a second user and find them with **User Service → `GET /core/search?name=...`**. It's paginated and returns public profiles only (no emails). Send them a connection request (`POST /core/request/{userId}`), then log in as the other user and accept it.
 6. **Posts Service → `POST /core`**: put `{"content": "..."}` in `post`, choose an image in `file` and *Execute*. The image goes through the uploader service to **S3**, and the response includes its `imageUrl`.
 7. **`POST /likes/{postId}`**: like the post. Kafka carries the event to the notification service.
 
-Only the OpenAPI specs (`/api/v1/*/v3/api-docs`) are public. Every other Posts and Connections endpoint still requires the JWT.
+Public endpoints: signup, login and the OpenAPI specs (`/api/v1/*/v3/api-docs`). Everything else requires the JWT. That includes the User Service profile endpoints under `/api/v1/users/core/**`, where the gateway also strips any client-supplied `X-User-Id` header.
 
 ## 7. Production hardening (recommended)
 
