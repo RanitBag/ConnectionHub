@@ -6,8 +6,13 @@ spring:
       # A partition this group has never read from starts at the beginning, so events produced
       # before the consumer was assigned it (e.g. right after startup) are not lost
       auto-offset-reset: earliest
-      key-deserializer: org.apache.kafka.common.serialization.LongDeserializer
-      value-deserializer: org.springframework.kafka.support.serializer.JsonDeserializer
+      # ErrorHandlingDeserializer wraps the real deserializers. Without it, a single malformed message
+      # fails inside poll(), can never be skipped, and blocks its partition forever. With it, the
+      # failure reaches the error handler (KafkaErrorHandlingConfig), which sends it to <topic>.DLT.
+      key-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
       properties:
+        spring.deserializer.key.delegate.class: org.apache.kafka.common.serialization.LongDeserializer
+        spring.deserializer.value.delegate.class: org.springframework.kafka.support.serializer.JsonDeserializer
         spring.json:
           trusted.packages: com.ranit.connectionHub.*
