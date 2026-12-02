@@ -28,6 +28,13 @@ spring:
           filters:
             - StripPrefix=2
 
+        - id: notification-service-api-docs
+          uri: lb://NOTIFICATION-SERVICE
+          predicates:
+            - Path=/api/v1/notifications/v3/api-docs
+          filters:
+            - StripPrefix=2
+
         # Profile and search endpoints need a JWT; listed before the public user-service
         # route below (signup, login and the API spec), which would otherwise match first
         - id: user-service-protected
@@ -63,6 +70,14 @@ spring:
             - StripPrefix=2
             - name: AuthenticationFilter
 
+        - id: notification-service
+          uri: lb://NOTIFICATION-SERVICE
+          predicates:
+            - Path=/api/v1/notifications/**
+          filters:
+            - StripPrefix=2
+            - name: AuthenticationFilter
+
 # Swagger UI for the whole system: http://<gateway>/swagger-ui.html
 # Each service publishes its own spec; the UI loads them through the routes above.
 springdoc:
@@ -75,6 +90,8 @@ springdoc:
         url: /api/v1/posts/v3/api-docs
       - name: Connections Service
         url: /api/v1/connections/v3/api-docs
+      - name: Notification Service
+        url: /api/v1/notifications/v3/api-docs
     urls-primary-name: User Service
     # Keep the JWT entered in "Authorize" across page reloads and service switches
     persist-authorization: true

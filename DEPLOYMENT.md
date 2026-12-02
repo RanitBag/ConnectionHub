@@ -150,7 +150,7 @@ The gateway serves one Swagger UI for the whole system:
 
 **`http://<public-ip>:8080/swagger-ui.html`**
 
-Use the **Select a definition** dropdown (top right) to switch between **User**, **Posts** and **Connections**. Every request made with "Try it out" goes through the API gateway, exactly as a real client's would.
+Use the **Select a definition** dropdown (top right) to switch between **User**, **Posts**, **Connections** and **Notifications**. Every request made with "Try it out" goes through the API gateway, exactly as a real client's would.
 
 ### Demo walkthrough
 
@@ -167,6 +167,8 @@ Use the **Select a definition** dropdown (top right) to switch between **User**,
 7. **`POST /likes/{postId}`**: like the post. Kafka carries the event to the notification service, which notifies the post's author.
 8. **`GET /core/feed`**: your home feed, with your connections' posts and your own, newest first and paginated. Each post shows `likeCount` and `likedByMe`. The posts service gets your connections from the connections service (Neo4j), then loads all their posts in one query.
 9. **`DELETE /core/{postId}`**: deleting your own post returns `204`; anyone else's returns `403 Forbidden`. The gateway checks *who you are* (authentication); the service checks *what you may do* (authorization).
+10. **Notification Service → `GET /core`**: everything above produced notifications through Kafka. You'll see new posts from connections, likes, and connection requests sent and accepted, each with a `type`, who triggered it and the related post. **`GET /core/unread-count`** feeds a bell badge; **`PATCH /core/{id}/read`** and **`PATCH /core/read-all`** clear it.
+    Behind the scenes, Kafka events that fail are retried, then parked in a `<topic>.DLT` dead-letter topic instead of blocking the consumer, and redelivered events are ignored.
 
 Public endpoints: signup, login and the OpenAPI specs (`/api/v1/*/v3/api-docs`). Everything else requires the JWT. That includes the User Service profile endpoints under `/api/v1/users/core/**`, where the gateway also strips any client-supplied `X-User-Id` header.
 
