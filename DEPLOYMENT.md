@@ -1,5 +1,7 @@
 # Deploying ConnectionHub on AWS (EC2 + Docker Compose)
 
+> **New to AWS?** Follow [AWS_SETUP_GUIDE.md](AWS_SETUP_GUIDE.md) instead. It is a click-by-click beginner guide, and one script ([`deploy/aws/setup.sh`](deploy/aws/setup.sh)) does steps 1–5 and 8 below for you.
+
 The whole stack runs on one EC2 instance with `docker compose`. Once set up, every push to `main` deploys automatically (step 8).
 
 | Container | Purpose | Exposed |
