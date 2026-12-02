@@ -1,6 +1,5 @@
 package com.ranit.connectionHub.ConnectionsService.service;
 
-import com.ranit.connectionHub.ConnectionsService.entity.Person;
 import com.ranit.connectionHub.ConnectionsService.repository.PersonRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -13,9 +12,12 @@ public class PersonService {
 
     private final PersonRepository personRepository;
 
+    /**
+     * Idempotent: Kafka delivers at-least-once, so the same user-created event can arrive twice.
+     * MERGE (plus the unique constraint on userId) keeps exactly one Person per user.
+     */
     public void createPerson(Long userId, String name) {
-        Person person = Person.builder().name(name).userId(userId).build();
-        personRepository.save(person);
+        personRepository.upsertPerson(userId, name);
+        log.info("Person {} is in the connections graph", userId);
     }
-
 }
