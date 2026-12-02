@@ -15,12 +15,14 @@
 #   * the GitHub -> AWS login (OIDC) and the role GitHub Actions uses to deploy
 #
 # Safe to run again: anything that already exists is reused.
-# Optional settings: INSTANCE_TYPE=t3.xlarge bash setup.sh
+# Server size: m7i-flex.large (2 vCPU, 8 GB) by default. It is allowed on AWS Free plan accounts,
+# which restrict instance types. On a paid account you can choose another size, e.g.:
+#   INSTANCE_TYPE=t3.xlarge bash setup.sh
 set -euo pipefail
 
 GITHUB_REPO="${GITHUB_REPO:-RanitBag/ConnectionHub}"
 GIT_BRANCH="${GIT_BRANCH:-main}"
-INSTANCE_TYPE="${INSTANCE_TYPE:-t3.large}"
+INSTANCE_TYPE="${INSTANCE_TYPE:-m7i-flex.large}"
 NAME="connectionhub"
 EC2_ROLE="${NAME}-ec2"
 GH_ROLE="${NAME}-github-deploy"

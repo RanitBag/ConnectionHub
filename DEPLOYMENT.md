@@ -57,7 +57,7 @@ With the role attached, the uploader picks up credentials automatically. No acce
 ## 3. Launch the EC2 instance
 
 * **AMI:** Amazon Linux 2023
-* **Type:** `t3.xlarge` (16 GB) recommended. The containers' memory limits add up to about 7 GB, so `t3.large` (8 GB) is the bare minimum.
+* **Type:** `t3.xlarge` (16 GB) recommended. The containers' memory limits add up to about 7 GB, so 8 GB (`t3.large`, or `m7i-flex.large` on a Free plan account) is the bare minimum.
 * **Storage:** 30 GB gp3
 * **IAM instance profile:** the role from step 2
 * **Advanced details → Metadata response hop limit:** `2`. Containers need this to reach the instance role through IMDSv2. AL2023 already defaults to 2.
